@@ -1,0 +1,187 @@
+### =====================================================================
+### FinTech API walkthrough for the IntelliJ HTTP client.
+### Run the requests TOP TO BOTTOM with the green ▶ buttons.
+### Tokens and ids are saved automatically by the  > {% ... %}  scripts.
+### {{$uuid}} generates a fresh Idempotency-Key each time.
+### =====================================================================
+
+### 1. Register Alice (expect 201)
+POST http://localhost:8080/api/v1/auth/register
+Content-Type: application/json
+
+{"email":"alice@example.com","password":"Str0ng@Pass","fullName":"Alice Sharma","phone":"+919876543210"}
+
+### 2. Register Bob (expect 201)
+POST http://localhost:8080/api/v1/auth/register
+Content-Type: application/json
+
+{"email":"bob@example.com","password":"Str0ng@Pass","fullName":"Bob Verma"}
+
+### 3. Login as Alice (expect 200) - saves aliceToken
+POST http://localhost:8080/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"alice@example.com","password":"Str0ng@Pass"}
+
+> {% client.global.set("aliceToken", response.body.data.accessToken);
+     client.global.set("aliceRefresh", response.body.data.refreshToken); %}
+
+### 4. Login as Bob (expect 200) - saves bobToken
+POST http://localhost:8080/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"bob@example.com","password":"Str0ng@Pass"}
+
+> {% client.global.set("bobToken", response.body.data.accessToken); %}
+
+### 5. My profile WITHOUT a token (expect 401)
+GET http://localhost:8080/api/v1/users/me
+
+### 6. My profile with Alice's token (expect 200)
+GET http://localhost:8080/api/v1/users/me
+Authorization: Bearer {{aliceToken}}
+
+### 7. Alice opens an INR savings account (expect 201) - saves aliceAccountId
+POST http://localhost:8080/api/v1/accounts
+Authorization: Bearer {{aliceToken}}
+Content-Type: application/json
+
+{"type":"SAVINGS","currency":"INR"}
+
+> {% client.global.set("aliceAccountId", response.body.data.id); %}
+
+### 8. Bob opens an INR current account (expect 201) - saves bobAccountNumber
+POST http://localhost:8080/api/v1/accounts
+Authorization: Bearer {{bobToken}}
+Content-Type: application/json
+
+{"type":"CURRENT","currency":"INR"}
+
+> {% client.global.set("bobAccountId", response.body.data.id);
+     client.global.set("bobAccountNumber", response.body.data.accountNumber); %}
+
+### 9. Alice deposits ₹10,000 (expect 201). The key is fixed on purpose: run this TWICE.
+###    The second run returns the SAME transaction with header Idempotent-Replayed: true
+POST http://localhost:8080/api/v1/transactions/deposit
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: demo-deposit-0001
+Content-Type: application/json
+
+{"accountId":{{aliceAccountId}},"amount":10000.00,"description":"Salary"}
+
+### 10. Same key, different amount (expect 422: key already used with a different request)
+POST http://localhost:8080/api/v1/transactions/deposit
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: demo-deposit-0001
+Content-Type: application/json
+
+{"accountId":{{aliceAccountId}},"amount":5.00}
+
+### 11. Alice transfers ₹5,000 to Bob (expect 201, status SUCCESS)
+POST http://localhost:8080/api/v1/transactions/transfer
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: {{$uuid}}
+Content-Type: application/json
+
+{"sourceAccountId":{{aliceAccountId}},"destinationAccountNumber":"{{bobAccountNumber}}","amount":5000.00,"description":"Rent"}
+
+### 12. Transfer more than the balance (expect 422, status FAILED, INSUFFICIENT_FUNDS)
+POST http://localhost:8080/api/v1/transactions/transfer
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: {{$uuid}}
+Content-Type: application/json
+
+{"sourceAccountId":{{aliceAccountId}},"destinationAccountNumber":"{{bobAccountNumber}}","amount":99999.00}
+
+### 13. Alice's balance (expect 5000.00)
+GET http://localhost:8080/api/v1/accounts/{{aliceAccountId}}/balance
+Authorization: Bearer {{aliceToken}}
+
+### 14. Bob tries to read Alice's account (expect 404 - not 403, so ids cannot be probed)
+GET http://localhost:8080/api/v1/accounts/{{aliceAccountId}}
+Authorization: Bearer {{bobToken}}
+
+### 15. Alice's history: newest first, only transfers (expect 200)
+GET http://localhost:8080/api/v1/transactions?type=TRANSFER&page=0&size=10&sort=createdAt,desc
+Authorization: Bearer {{aliceToken}}
+
+### 16. Bob's notifications (created asynchronously via Kafka, expect "₹5,000.00 received ...")
+GET http://localhost:8080/api/v1/notifications
+Authorization: Bearer {{bobToken}}
+
+### 17. Normal user calls an admin endpoint (expect 403)
+GET http://localhost:8080/api/v1/admin/users
+Authorization: Bearer {{aliceToken}}
+
+### 18. Login as admin (ADMIN_EMAIL / ADMIN_PASSWORD from your .env)
+POST http://localhost:8080/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"admin@fintech.local","password":"ChangeMe@Admin123"}
+
+> {% client.global.set("adminToken", response.body.data.accessToken); %}
+
+### 19. Admin: audit trail
+GET http://localhost:8080/api/v1/admin/audit-logs?size=20
+Authorization: Bearer {{adminToken}}
+
+### 20. Admin: freeze Bob's account
+PATCH http://localhost:8080/api/v1/admin/accounts/{{bobAccountId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"status":"FROZEN","reason":"Demo: customer reported lost card"}
+
+### 21. Transfer to the frozen account (expect 422, DESTINATION_ACCOUNT_NOT_ACTIVE)
+POST http://localhost:8080/api/v1/transactions/transfer
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: {{$uuid}}
+Content-Type: application/json
+
+{"sourceAccountId":{{aliceAccountId}},"destinationAccountNumber":"{{bobAccountNumber}}","amount":10.00}
+
+### 22. Large transfer -> the simulated risk engine raises an alert (deposit first, then transfer 60,000)
+POST http://localhost:8080/api/v1/transactions/deposit
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: {{$uuid}}
+Content-Type: application/json
+
+{"accountId":{{aliceAccountId}},"amount":100000.00}
+
+### 23. Admin: unfreeze Bob, then send a large transfer
+PATCH http://localhost:8080/api/v1/admin/accounts/{{bobAccountId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"status":"ACTIVE","reason":"Demo: resolved"}
+
+### 24. Large transfer (expect 201 SUCCESS; a LARGE_AMOUNT alert appears a moment later)
+POST http://localhost:8080/api/v1/transactions/transfer
+Authorization: Bearer {{aliceToken}}
+Idempotency-Key: {{$uuid}}
+Content-Type: application/json
+
+{"sourceAccountId":{{aliceAccountId}},"destinationAccountNumber":"{{bobAccountNumber}}","amount":60000.00}
+
+### 25. Admin: fraud alerts (expect LARGE_AMOUNT, severity MEDIUM)
+GET http://localhost:8080/api/v1/admin/fraud-alerts
+Authorization: Bearer {{adminToken}}
+
+### 26. Refresh Alice's token (expect 200). Run it twice: the 2nd time is 401 (rotation)
+POST http://localhost:8080/api/v1/auth/refresh
+Content-Type: application/json
+
+{"refreshToken":"{{aliceRefresh}}"}
+
+### 27. Logout Alice, then request 6 again (expect 401 "Token has been revoked")
+POST http://localhost:8080/api/v1/auth/logout
+Authorization: Bearer {{aliceToken}}
+Content-Type: application/json
+
+{}
+
+### 28. Health and metrics
+GET http://localhost:8080/actuator/health
+
+###
+GET http://localhost:8080/actuator/prometheus

@@ -1,0 +1,18 @@
+package com.project.fintech.entity;
+
+public enum AuditAction {
+    USER_REGISTERED,
+    LOGIN_SUCCESS,
+    LOGIN_FAILED,
+    LOGOUT,
+    PASSWORD_CHANGED,
+    USER_ACTIVATED,
+    USER_DEACTIVATED,
+    ACCOUNT_CREATED,
+    ACCOUNT_STATUS_CHANGED,
+    DEPOSIT,
+    WITHDRAWAL,
+    TRANSFER,
+    FRAUD_ALERT_CREATED,
+    FRAUD_ALERT_REVIEWED
+}

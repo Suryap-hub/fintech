@@ -1,0 +1,15 @@
+# Test-only values (never used outside tests).
+app:
+  security:
+    jwt:
+      # Base64 of a 48-byte test key. Real deployments read JWT_SECRET from the environment.
+      secret: dGVzdC1vbmx5LWtleS10ZXN0LW9ubHkta2V5LXRlc3Qtb25seS1rZXktMTIzNDU2
+    admin:
+      email: admin@test.local
+      password: Admin@Test123
+  rate-limit:
+    requests-per-minute: 10000
+    auth-requests-per-minute: 10000
+logging:
+  level:
+    org.apache.kafka: WARN
